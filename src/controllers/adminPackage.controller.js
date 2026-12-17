@@ -6,6 +6,18 @@ import { successResponse } from "../utils/responses.js";
 
 const keyOf = (item) => `${item.provider}:${item.type}:${item.providerProductId}`;
 
+export async function ensureManualPremiumPackage() {
+  await Package.updateOne(
+    { type: "telegram_premium", providerProductId: "manual_premium_1" },
+    { $setOnInsert: {
+      provider: "manual", type: "telegram_premium", providerProductId: "manual_premium_1",
+      name: "Telegram Premium 1 oy", providerPriceUsd: 0, retailPriceUzs: 48000,
+      visible: true, sortOrder: -1, metadata: { months: 1 },
+    } },
+    { upsert: true },
+  );
+}
+
 function publicPackage(item) {
   return {
     id: item.id, provider: item.provider, type: item.type, providerProductId: item.providerProductId,
@@ -22,7 +34,7 @@ function premiumCatalogItems(plans) {
     const months = Number(plan.months);
     const priceUsd = Number(plan.priceUsd);
     const skuId = String(plan.skuId ?? "").trim();
-    if (!Number.isSafeInteger(months) || months < 1 || !Number.isFinite(priceUsd) || priceUsd < 0 || !skuId) return [];
+    if (!Number.isSafeInteger(months) || months <= 1 || !Number.isFinite(priceUsd) || priceUsd < 0 || !skuId) return [];
     return [{
       provider: "yupay",
       type: "telegram_premium", providerProductId: `premium_${months}`,
@@ -80,8 +92,9 @@ async function providerCatalog() {
 }
 
 export async function listPackages(_req, res) {
+  await ensureManualPremiumPackage();
   const items = await Package.find().sort({ type: 1, sortOrder: 1, createdAt: 1 });
-  return successResponse(res, { items: items.map(publicPackage) });
+  return successResponse(res, { items: items.filter((item) => !(item.provider === "yupay" && Number(item.metadata?.months) === 1)).map(publicPackage) });
 }
 
 export async function listProviderPackages(_req, res) {

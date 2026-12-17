@@ -165,6 +165,7 @@ async function resolveProduct(body) {
   if (body.type === "telegram_premium") {
     const username = String(body.telegramUsername ?? "").trim();
     const months = Number(body.months);
+    if (months === 1) throw new AppError("1 oylik Premium uchun adminga yozing", 400, "MANUAL_PREMIUM_ONLY");
     if (!/^@[A-Za-z0-9_]{5,}$/.test(username)) {
       throw new AppError("Invalid Telegram username", 400, "INVALID_USERNAME");
     }

@@ -1,6 +1,7 @@
 import { Package } from "../models/Package.js";
 import { getYupayPremiumPlans } from "../services/yupay.service.js";
 import { successResponse } from "../utils/responses.js";
+import { ensureManualPremiumPackage } from "./adminPackage.controller.js";
 
 async function storefrontPremiumPlans() {
   let timer;
@@ -18,6 +19,7 @@ async function storefrontPremiumPlans() {
 }
 
 export async function getProducts(_req, res) {
+  await ensureManualPremiumPackage();
   const [items, yupay] = await Promise.all([
     Package.find({ visible: true }).sort({ sortOrder: 1, createdAt: 1 }),
     storefrontPremiumPlans(),
@@ -26,9 +28,10 @@ export async function getProducts(_req, res) {
   const premiumSkuByMonths = new Map(yupay.plans.map((plan) => [plan.months, plan.skuId]));
   const premium = items.filter((item) => {
     const skuId = premiumSkuByMonths.get(Number(item.metadata?.months));
-    return item.type === "telegram_premium" && item.provider === "yupay"
+    return item.type === "telegram_premium" && Number(item.metadata?.months) !== 1 && item.provider === "yupay"
       && Boolean(skuId) && skuId === item.metadata?.skuId;
   });
+  const manualPremium = items.find((item) => item.provider === "manual" && item.providerProductId === "manual_premium_1");
 
   return successResponse(res, {
     products: {
@@ -42,11 +45,11 @@ export async function getProducts(_req, res) {
           priceUzs: item.retailPriceUzs,
         })),
       },
-      telegramPremium: premium.map((item) => ({
+      telegramPremium: [...(manualPremium ? [{ months: 1, name: manualPremium.name, priceUzs: manualPremium.retailPriceUzs, manual: true }] : []), ...premium.map((item) => ({
         months: item.metadata?.months,
         name: item.name,
         priceUzs: item.retailPriceUzs,
-      })),
+      }))],
     },
   });
 }

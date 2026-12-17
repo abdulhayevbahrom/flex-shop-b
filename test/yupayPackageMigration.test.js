@@ -30,8 +30,9 @@ test("Yupay catalog migrates configured Fragment Premium packages without changi
   }
 });
 
-test("storefront exposes only Yupay Premium packages", async () => {
+test("storefront exposes manual 1-month and available Yupay Premium packages", async () => {
   const originalFind = Package.find;
+  const originalUpdateOne = Package.updateOne;
   const originalFetch = global.fetch;
   global.fetch = async () => Response.json({ brands: [{
     slug: "telegram-premium", name: "Telegram Premium", products: [{
@@ -43,16 +44,23 @@ test("storefront exposes only Yupay Premium packages", async () => {
   Package.find = () => ({ sort: async () => [
     { type: "pubg_uc", provider: "lootbar", providerProductId: "pubg-60", providerCategoryId: "pubg", name: "60 UC", retailPriceUzs: 15000 },
     { type: "telegram_premium", provider: "fragment", metadata: { months: 3 }, name: "Old", retailPriceUzs: 80000 },
+    { type: "telegram_premium", provider: "manual", providerProductId: "manual_premium_1", metadata: { months: 1 }, name: "Telegram Premium 1 oy", retailPriceUzs: 48000 },
     { type: "telegram_premium", provider: "yupay", metadata: { months: 6, skuId: "sku-premium-6" }, name: "New", retailPriceUzs: 120000 },
     { type: "telegram_premium", provider: "yupay", metadata: { months: 12, skuId: "sold-out" }, name: "Unavailable", retailPriceUzs: 200000 },
   ] });
+  Package.updateOne = async (filter, update, options) => {
+    assert.equal(filter.providerProductId, "manual_premium_1");
+    assert.equal(update.$setOnInsert.retailPriceUzs, 48000);
+    assert.equal(options.upsert, true);
+  };
   try {
     let body;
     await getProducts({}, { status: () => ({ json: (value) => { body = value; } }) });
-    assert.deepEqual(body.products.telegramPremium, [{ months: 6, name: "New", priceUzs: 120000 }]);
+    assert.deepEqual(body.products.telegramPremium, [{ months: 1, name: "Telegram Premium 1 oy", priceUzs: 48000, manual: true }, { months: 6, name: "New", priceUzs: 120000 }]);
     assert.deepEqual(body.products.pubg.offers, [{ id: "pubg-60", name: "60 UC", priceUzs: 15000 }]);
   } finally {
     Package.find = originalFind;
+    Package.updateOne = originalUpdateOne;
     global.fetch = originalFetch;
   }
 });
