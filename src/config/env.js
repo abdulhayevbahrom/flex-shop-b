@@ -71,6 +71,9 @@ export const env = Object.freeze({
     process.env.FRAGMENT_API_BASE_URL ?? "https://fragment-api.uz/api/v1",
   fragmentApiKey: process.env.FRAGMENT_API_KEY ?? "",
   fragmentApiTimeoutMs: numberFromEnv("FRAGMENT_API_TIMEOUT_MS", 30000),
+  yupayApiBaseUrl: process.env.YUPAY_API_BASE_URL ?? "https://api.yupay.uz/merchant/v1",
+  yupayApiKey: process.env.YUPAY_API_KEY ?? "",
+  yupayApiTimeoutMs: numberFromEnv("YUPAY_API_TIMEOUT_MS", 30000),
   catalogCacheTtlMs: numberFromEnv("CATALOG_CACHE_TTL_MS", 600000),
   topUpCardLabel: process.env.TOPUP_CARD_LABEL ?? "UZCARD / HUMO",
   topUpCardNumber: process.env.TOPUP_CARD_NUMBER ?? "",
@@ -107,8 +110,8 @@ export function validateEnv() {
     missing.push("LOOTBAR_PASSWORD");
   if (env.nodeEnv === "production" && !env.lootbarCallbackUrl)
     missing.push("LOOTBAR_CALLBACK_URL");
-  if (env.nodeEnv === "production" && !env.fragmentApiKey)
-    missing.push("FRAGMENT_API_KEY");
+  if (env.nodeEnv === "production" && !env.yupayApiKey)
+    missing.push("YUPAY_API_KEY");
   if (env.humoUserbotEnabled) {
     if (!env.telegramApiId) missing.push("TELEGRAM_API_ID");
     if (!env.telegramApiHash) missing.push("TELEGRAM_API_HASH");

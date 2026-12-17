@@ -1,6 +1,6 @@
 # Flex Shop API
 
-Node.js, Express, MongoDB/Mongoose, PUBG uchun Lootbar va Telegram Premium uchun Fragment API asosidagi backend.
+Node.js, Express, MongoDB/Mongoose, PUBG uchun Lootbar va Telegram Premium uchun YuPay Merchant API asosidagi backend.
 
 ## Ishga tushirish
 
@@ -27,7 +27,7 @@ Konfiguratsiya process 450 MB xotiradan oshsa uni xavfsiz qayta ishga tushiradi.
 - `LOOTBAR_EMAIL`
 - `LOOTBAR_PASSWORD`
 - `LOOTBAR_CALLBACK_URL`
-- `FRAGMENT_API_KEY`
+- `YUPAY_API_KEY`
 
 Lootbar qiymatlari kiritilgach, login, balans va katalogni pul yechmasdan tekshirish:
 
@@ -35,11 +35,13 @@ Lootbar qiymatlari kiritilgach, login, balans va katalogni pul yechmasdan tekshi
 npm run lootbar:check
 ```
 
-Fragment API kaliti kiritilgach, TON/USDT balans va Premium narxlarini xaridsiz tekshirish:
+YuPay kalitini [reseller kabineti](https://reseller.yupay.uz/cabinet/settings) sozlamalaridan oling va faqat serverdagi `.env` faylida saqlang. Kalit kiritilgach, hisob va Telegram Premium katalogini xaridsiz tekshirish:
 
 ```bash
-npm run fragment:check
+npm run yupay:check
 ```
+
+Tekshiruv faqat YuPay `GET /me` va `GET /catalog` so‘rovlarini bajaradi. YuPay'da sandbox yo‘q: `POST /orders` haqiqiy xarid bo‘lib, depozitdan pul yechadi. Katalogdagi Premium paketlari va ular talab qiladigan username maydoni [YuPay API hujjatlarida](https://reseller.yupay.uz/docs) ko‘rsatilgan tartibda avtomatik o‘qiladi.
 
 Admin akkaunti MongoDB'da saqlanadi. Birinchi ishga tushishda `admin` foydalanuvchisi
 yaratiladi. Uni qayta `admin / admin123` qiymatiga o‘rnatish:
@@ -82,7 +84,8 @@ Bu fallback `NODE_ENV=production` bo‘lganda ishlamaydi.
 | GET | `/api/top-ups` | Balans to‘ldirishlar tarixi |
 | GET | `/api/transactions` | Hamyon operatsiyalari |
 | POST | `/api/webhooks/lootbar/notify` | Imzolangan Lootbar callback |
-| GET | `/api/admin/provider` | Lootbar ulanishi, balans va katalog holati |
+| GET | `/api/admin/provider` | Lootbar va YuPay ulanishi, balans va katalog holati |
+| GET/PATCH | `/api/admin/channel` | Majburiy kanalni tanlash va yoqish/o‘chirish |
 | PATCH | `/api/admin/top-ups/:id` | Manual to‘lovni tasdiqlash/rad etish |
 | GET | `/api/admin/payment-notifications` | HUMO matching natijalari |
 
@@ -181,8 +184,15 @@ foydalanuvchi balansiga yoziladi. Chiqim xabarlari e’tiborsiz qoldiriladi.
 To‘g‘ridan-to‘g‘ri mahsulot uchun `POST /api/orders/payment` ishlatiladi. Javobda
 `paymentAmountUzs` va `paymentExpiresAt` qaytadi. To‘lov 7 daqiqada kelmasa
 order `cancelled` bo‘ladi va summa boshqa order uchun bo‘shaydi. To‘lov kelsa
-order Lootbar’ga yuboriladi; provider bajarmasa to‘langan summa ichki balansga
-`refund` qilinadi.
+PUBG orderi Lootbar’ga, yangi Telegram Premium orderi YuPay'ga yuboriladi.
+YuPay buyurtmani aniq rad etsa yoki muvaffaqiyatsiz buyurtma uchun depozitga to‘liq
+qaytim tasdiqlansa, mijozning to‘lovi ichki balansiga qaytariladi. Natijasi noaniq
+bo‘lgan buyurtma bir xil `merchant_order_id` bilan tekshiriladi va xavfsiz qayta
+yuboriladi; pul yechilgan bo‘lishi mumkin bo‘lgan holatda avtomatik refund qilinmaydi.
+Avval yaratilgan Fragment Premium buyurtmalari YuPay'ga o‘tkazilmaydi:
+ularning provider yozuvi va bajarilish oqimi o‘zgarishsiz qoladi. Faqat yangi
+Premium buyurtmalari YuPay orqali yaratiladi. Eski to‘lov buyurtmalari
+yakunlanguncha `FRAGMENT_API_KEY`ni server konfiguratsiyasida saqlang.
 
 `HUMO_CREDIT_KEYWORDS` va `HUMO_DEBIT_KEYWORDS` qiymatlarini real HUMO xabar
 matniga moslang. Mos kelmagan kirimlar `PaymentNotification` kolleksiyasida

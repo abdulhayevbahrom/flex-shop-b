@@ -11,14 +11,17 @@ import {
   mapLootbarState,
 } from "../services/lootbar.service.js";
 import {
-  createTelegramPremiumOrder,
-  getTelegramPremiumPlans,
-  getTelegramUser,
-} from "../services/fragmentApi.service.js";
+  createYupayPremiumOrder,
+  getYupayProfile,
+  getYupayPremiumPlans,
+  premiumFulfillmentData,
+  verifyYupayTelegramUser,
+} from "../services/yupay.service.js";
+import { syncYupayPremiumPackages } from "./adminPackage.controller.js";
 import { AppError } from "../utils/AppError.js";
 import { successResponse } from "../utils/responses.js";
 import { env } from "../config/env.js";
-import { syncLootbarOrderStatus } from "../services/orderStatusSync.service.js";
+import { refundYupayOrder, syncLootbarOrderStatus, syncYupayOrderStatus } from "../services/orderStatusSync.service.js";
 
 function publicOrder(order) {
   return {
@@ -165,20 +168,32 @@ async function resolveProduct(body) {
     if (!/^@[A-Za-z0-9_]{5,}$/.test(username)) {
       throw new AppError("Invalid Telegram username", 400, "INVALID_USERNAME");
     }
-    const packageItem = await Package.findOne({ provider: "fragment", type: "telegram_premium", providerProductId: `premium_${months}`, visible: true });
-    if (!packageItem) throw new AppError("Premium plan is unavailable", 404, "PLAN_NOT_AVAILABLE");
-    const premium = await getTelegramPremiumPlans();
+    const premium = await getYupayPremiumPlans();
     const plan = premium.plans.find((item) => item.months === months);
     if (!plan) throw new AppError("Premium plan not found", 404, "PLAN_NOT_FOUND");
-    const telegramUser = await getTelegramUser(username);
+    await syncYupayPremiumPackages(premium.plans);
+    const packageItem = await Package.findOne({ provider: "yupay", type: "telegram_premium", providerProductId: `premium_${months}`, visible: true });
+    if (!packageItem) throw new AppError("Premium plan is unavailable", 404, "PLAN_NOT_AVAILABLE");
+    premiumFulfillmentData(plan, username);
+    const providerProfile = await getYupayProfile();
+    const depositUsd = Number(providerProfile.balance_usd);
+    if (providerProfile.status !== "active" || !Number.isFinite(depositUsd)
+      || depositUsd < Number(plan.priceUsd)) {
+      throw new AppError("Yupay Premium is temporarily unavailable", 503, "YUPAY_PREMIUM_UNAVAILABLE");
+    }
+    const telegramUser = await verifyYupayTelegramUser(username);
     return {
-      provider: "fragment",
-      providerAccount: "Fragment API wallet",
-      costUsd: plan.price_usd,
+      provider: "yupay",
+      providerAccount: String(providerProfile.merchant_id ?? "Yupay merchant"),
+      costUsd: plan.priceUsd,
       chargedUzs: packageItem.retailPriceUzs,
-      product: { title: `Telegram Premium ${months} months`, months },
+      product: {
+        title: `Telegram Premium ${months} months`, months,
+        skuId: plan.skuId, expectedPriceUsd: String(plan.priceUsd),
+        requiredFields: plan.requiredFields,
+      },
       recipient: { telegramUsername: username, playerName: telegramUser?.name ?? "" },
-      send: (key) => createTelegramPremiumOrder({ username, months, key }),
+      send: (orderId) => createYupayPremiumOrder({ username, plan, key: orderId }),
     };
   }
 
@@ -204,6 +219,7 @@ export async function createOrder(req, res) {
   }
 
   let order;
+  let yupaySubmitted = false;
   try {
     order = await Order.create({
       user: req.user._id,
@@ -226,12 +242,26 @@ export async function createOrder(req, res) {
       note: resolved.product.title,
     });
 
-    const provider = await resolved.send(key);
+    if (order.provider === "yupay") {
+      const startedAt = new Date();
+      const marked = await Order.updateOne(
+        { _id: order._id, provider: "yupay", status: "created" },
+        { $set: { providerSubmitStartedAt: startedAt } },
+      );
+      if (marked.modifiedCount !== 1) throw new AppError("Premium order changed before submission", 409, "ORDER_STATE_CHANGED");
+      order.providerSubmitStartedAt = startedAt;
+    }
+
+    const provider = await resolved.send(req.body.type === "telegram_premium" ? order.id : key);
+    yupaySubmitted = order.provider === "yupay";
     const providerOrder = provider.order ?? provider;
     order.providerOrderId = providerOrder.id ?? providerOrder.order_id;
     order.providerReferenceId = providerOrder.reference_id;
     order.status = providerOrder.state ? mapLootbarState(providerOrder.state) : (providerOrder.status ?? "processing");
     order.providerPayload = provider;
+    if (order.provider === "yupay" && provider.response?.price_usd) {
+      order.costUsd = provider.response.price_usd;
+    }
     if (["failed", "cancelled"].includes(order.status)) {
       throw new AppError(
         providerOrder.message || providerOrder.msg || `Provider order ${order.status}`,
@@ -241,14 +271,52 @@ export async function createOrder(req, res) {
       );
     }
     if (order.status === "completed") order.completedAt = new Date();
-    await order.save();
+    if (order.provider === "yupay") {
+      const persisted = await Order.findOneAndUpdate(
+        { _id: order._id, provider: "yupay", status: { $in: ["created", "processing"] } },
+        { $set: {
+          providerOrderId: order.providerOrderId,
+          providerReferenceId: order.providerReferenceId,
+          status: order.status,
+          providerPayload: order.providerPayload,
+          costUsd: order.costUsd,
+          ...(order.completedAt ? { completedAt: order.completedAt } : {}),
+        } },
+        { returnDocument: "after" },
+      ) ?? await Order.findById(order._id);
+      if (persisted) order = persisted;
+    } else {
+      await order.save();
+    }
   } catch (error) {
-    if (order && error.details?.outcomeUnknown) {
+    if (order && (error.details?.outcomeUnknown || yupaySubmitted)) {
       order.status = "manual_review";
       order.failureReason = error.message;
       order.providerPayload = failurePayload(error, order.providerPayload);
-      await order.save();
+      if (order.provider === "yupay") {
+        await Order.updateOne(
+          { _id: order._id, provider: "yupay", status: { $in: ["created", "processing"] } },
+          { $set: { status: "manual_review", failureReason: order.failureReason,
+            providerPayload: order.providerPayload } },
+        ).catch((saveError) => console.error("Could not save uncertain Yupay order", saveError));
+      } else {
+        await order.save();
+      }
       return successResponse(res, { order: publicOrder(order) }, 202);
+    }
+    if (order?.provider === "yupay") {
+      try {
+        const refunded = await refundYupayOrder(order, {
+          localReject: true,
+          failure_reason: error.message,
+          error: { code: error.code, statusCode: error.statusCode },
+        });
+        return successResponse(res, { order: publicOrder(refunded ?? order) }, 202);
+      } catch (refundError) {
+        console.error("Yupay customer refund needs reconciliation", refundError);
+        const pending = await Order.findById(order._id).catch(() => null);
+        return successResponse(res, { order: publicOrder(pending ?? order) }, 202);
+      }
     }
     const refundedUser = await User.findByIdAndUpdate(
       req.user._id,
@@ -286,14 +354,20 @@ export async function listOrders(req, res) {
     Order.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
     Order.countDocuments(filter),
   ]);
-  await Promise.allSettled(items.map((order) => syncLootbarOrderStatus(order)));
-  return successResponse(res, { items: items.map(publicOrder), total, page, limit });
+  const synced = await Promise.allSettled(items.map((order) => order.provider === "yupay"
+    ? syncYupayOrderStatus(order) : syncLootbarOrderStatus(order)));
+  return successResponse(res, { items: items.map((order, index) =>
+    publicOrder(synced[index].status === "fulfilled" && synced[index].value ? synced[index].value : order)), total, page, limit });
 }
 
 export async function getOrder(req, res) {
   const order = await Order.findOne({ _id: req.params.orderId, user: req.user._id });
   if (!order) throw new AppError("Order not found", 404, "ORDER_NOT_FOUND");
 
+  if (order.provider === "yupay") {
+    const synced = await syncYupayOrderStatus(order).catch(() => order);
+    return successResponse(res, { order: publicOrder(synced) });
+  }
   await syncLootbarOrderStatus(order);
   return successResponse(res, { order: publicOrder(order) });
 }

@@ -9,6 +9,7 @@ import profileRoutes from "./profile.routes.js";
 import topUpRoutes from "./topUp.routes.js";
 import transactionRoutes from "./transaction.routes.js";
 import telegramRoutes from "./telegram.routes.js";
+import { requireChannelMembership } from "../middleware/requiredChannel.js";
 
 const router = Router();
 router.use(authenticate);
@@ -17,6 +18,7 @@ router.use(createApiRateLimit({
   maxRequests: env.userRateLimitMaxRequests,
   keyGenerator: (req) => req.user.telegramId,
 }));
+router.use(requireChannelMembership);
 router.use("/profile", profileRoutes);
 router.use("/products", productRoutes);
 router.use("/players", playerRoutes);

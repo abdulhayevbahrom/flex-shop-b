@@ -1,4 +1,4 @@
-import { getTelegramUser } from "../services/fragmentApi.service.js";
+import { verifyYupayTelegramUser } from "../services/yupay.service.js";
 import { AppError } from "../utils/AppError.js";
 import { successResponse } from "../utils/responses.js";
 
@@ -8,25 +8,13 @@ export async function verifyTelegramUser(req, res) {
     throw new AppError("Invalid Telegram username", 400, "INVALID_USERNAME");
   }
 
-  let user;
-  try {
-    user = await getTelegramUser(username);
-  } catch (error) {
-    const notFoundCodes = new Set(["USER_NOT_FOUND", "USERNAME_NOT_FOUND", "NOT_FOUND"]);
-    if ([400, 404, 422].includes(error?.statusCode) || notFoundCodes.has(error?.code)) {
-      throw new AppError("Telegram profile not found", 404, "TELEGRAM_USER_NOT_FOUND");
-    }
-    throw error;
-  }
-
-  if (!user?.username && !user?.name) {
-    throw new AppError("Telegram profile not found", 404, "TELEGRAM_USER_NOT_FOUND");
-  }
+  const user = await verifyYupayTelegramUser(username);
 
   return successResponse(res, {
     profile: {
-      username: `@${String(user.username || username).replace(/^@/, "")}`,
+      username: user.username,
       name: String(user.name ?? "").trim(),
+      verified: user.verified,
     },
   });
 }

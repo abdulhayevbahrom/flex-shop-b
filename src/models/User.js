@@ -9,6 +9,13 @@ const userSchema = new mongoose.Schema(
     photoUrl: { type: String, trim: true, default: "" },
     languageCode: { type: String, trim: true, default: "uz" },
     balanceUzs: { type: Number, min: 0, default: 0 },
+    yupayRefunds: [{
+      orderKey: { type: String, required: true },
+      amountUzs: { type: Number, required: true },
+      balanceBeforeUzs: { type: Number, required: true },
+      balanceAfterUzs: { type: Number, required: true },
+      _id: false,
+    }],
     isBlocked: { type: Boolean, default: false },
     hasStartedBot: { type: Boolean, default: false, index: true },
     botStartedAt: Date,
@@ -21,6 +28,7 @@ userSchema.set("toJSON", {
     result.id = result._id.toString();
     delete result._id;
     delete result.__v;
+    delete result.yupayRefunds;
     return result;
   },
 });

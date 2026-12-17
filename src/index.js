@@ -27,6 +27,8 @@ import { getBotEnabled } from "./services/systemSettings.service.js";
 import { configureTelegramWebhook } from "./services/telegramBot.service.js";
 import { ensureInitialPaymentCard } from "./services/paymentCard.service.js";
 import { startOrderStatusSyncWorker, stopOrderStatusSyncWorker } from "./services/orderStatusSync.service.js";
+import { syncYupayPremiumPackages } from "./controllers/adminPackage.controller.js";
+import { checkRequiredChannel } from "./services/requiredChannel.service.js";
 
 validateEnv();
 
@@ -64,12 +66,13 @@ app.use("/api", createApiRateLimit({
   windowMs: env.apiRateLimitWindowMs,
   maxRequests: env.apiRateLimitMaxRequests,
 }));
-app.get("/api/bot/status", authenticate, async (_req, res, next) => {
+app.get("/api/bot/status", authenticate, async (req, res, next) => {
   try {
     const enabled = await getBotEnabled();
     return successResponse(res, {
       enabled,
       message: enabled ? "Bot ishlayapti" : "Botda hozirda texnik ishlar olib borilmoqda. Iltimos, birozdan keyin qayta urinib ko‘ring.",
+      channel: enabled ? await checkRequiredChannel(req.user.telegramId) : { required: false, joined: true, url: "" },
     });
   } catch (error) { next(error); }
 });
@@ -83,6 +86,9 @@ let server;
 
 async function start() {
   await connectDatabase();
+  await syncYupayPremiumPackages().catch((error) => {
+    console.warn("Yupay Premium package sync failed", error.code ?? error.message);
+  });
   await ensureInitialAdmin();
   await ensureInitialPaymentCard();
   await configureTelegramWebhook();

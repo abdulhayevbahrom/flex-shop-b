@@ -2,8 +2,8 @@ import mongoose from "mongoose";
 import { Order } from "../models/Order.js";
 import { TopUp } from "../models/TopUp.js";
 import { User } from "../models/User.js";
-import { getBotEnabled, setBotEnabled } from "../services/systemSettings.service.js";
-import { broadcastBotStarted } from "../services/telegramBot.service.js";
+import { getBotEnabled, setBotEnabled, getRequiredChannel, setRequiredChannel } from "../services/systemSettings.service.js";
+import { broadcastBotStarted, isBotChannelAdmin } from "../services/telegramBot.service.js";
 import { AppError } from "../utils/AppError.js";
 import { successResponse } from "../utils/responses.js";
 import { env } from "../config/env.js";
@@ -27,7 +27,7 @@ function orderSummary(order) {
     id: order.id, providerOrderId: order.providerOrderId,
     providerReferenceId: order.providerReferenceId, type: order.type,
     provider: order.provider,
-    providerAccount: order.providerAccount || (order.provider === "lootbar" ? env.lootbarNickname : "Fragment API wallet"),
+    providerAccount: order.providerAccount || ({ lootbar: env.lootbarNickname, yupay: "Yupay reseller", fragment: "Fragment API wallet" })[order.provider] || "",
     status: order.status, product: order.product, recipient: order.recipient,
     costUsd: Number(order.costUsd.toString()), chargedUzs: order.chargedUzs,
     paymentAmountUzs: order.paymentAmountUzs, paidAt: order.paidAt,
@@ -79,6 +79,33 @@ export async function updateBotStatus(req, res) {
   const enabled = await setBotEnabled(req.body.enabled, req.admin._id);
   const broadcastStarted = !wasEnabled && enabled ? broadcastBotStarted() : false;
   return successResponse(res, { enabled, broadcastStarted });
+}
+
+export async function getChannelSettings(_req, res) {
+  return successResponse(res, { channel: await getRequiredChannel() });
+}
+
+export async function updateChannelSettings(req, res) {
+  const enabled = req.body?.enabled;
+  const chatId = String(req.body?.chatId ?? "").trim();
+  let url = String(req.body?.url ?? "").trim();
+  if (typeof enabled !== "boolean") throw new AppError("enabled boolean bo‘lishi kerak", 400, "INVALID_CHANNEL_SETTINGS");
+  if (chatId.startsWith("@")) url = `https://t.me/${chatId.slice(1)}`;
+  if (enabled && (!/^@[A-Za-z0-9_]{5,}$/.test(chatId) && !/^-100\d{5,}$/.test(chatId))) {
+    throw new AppError("Kanal username yoki -100 bilan boshlanuvchi ID kiriting", 400, "INVALID_CHANNEL_ID");
+  }
+  if (enabled && !/^https:\/\/t\.me\/(?:\+[A-Za-z0-9_-]+|[A-Za-z0-9_]{5,})\/?$/.test(url)) {
+    throw new AppError("Kanal uchun t.me havolasini kiriting", 400, "INVALID_CHANNEL_URL");
+  }
+  if (enabled) {
+    let admin = false;
+    try { admin = await isBotChannelAdmin(chatId); } catch {
+      throw new AppError("Bot kanalni tekshira olmadi. Uni kanalga admin qilib qo‘shing", 422, "CHANNEL_BOT_ACCESS_REQUIRED");
+    }
+    if (!admin) throw new AppError("Bot kanalga administrator bo‘lishi kerak", 422, "CHANNEL_BOT_ACCESS_REQUIRED");
+  }
+  const channel = await setRequiredChannel({ enabled, chatId, url }, req.admin._id);
+  return successResponse(res, { channel });
 }
 
 export async function listAdminOrders(req, res) {

@@ -10,7 +10,7 @@
     "check": "node --check src/index.js",
     "test": "node --test",
     "lootbar:check": "node scripts/lootbar-check.js",
-    "fragment:check": "node scripts/fragment-check.js",
+    "yupay:check": "node scripts/yupay-check.js",
     "backup:database": "node scripts/backup-database.js",
     "admin:seed": "node scripts/seed-admin.js",
     "telegram:login": "node scripts/telegram-login.js"

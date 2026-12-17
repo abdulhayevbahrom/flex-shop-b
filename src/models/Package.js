@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 
 const packageSchema = new mongoose.Schema(
   {
-    provider: { type: String, enum: ["lootbar", "fragment"], default: "lootbar", required: true, index: true },
+    provider: { type: String, enum: ["lootbar", "fragment", "yupay"], default: "lootbar", required: true, index: true },
     type: {
       type: String,
       enum: ["pubg_uc", "telegram_premium"],

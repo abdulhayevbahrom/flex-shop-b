@@ -1,6 +1,6 @@
 import { Package } from "../models/Package.js";
 import { getProviderBalance, getPubgCatalog } from "../services/lootbar.service.js";
-import { getFragmentBalance, getTelegramPremiumPlans } from "../services/fragmentApi.service.js";
+import { getYupayPremiumPlans, getYupayProfile } from "../services/yupay.service.js";
 import { AppError } from "../utils/AppError.js";
 import { successResponse } from "../utils/responses.js";
 
@@ -17,12 +17,57 @@ function publicPackage(item) {
   };
 }
 
+function premiumCatalogItems(plans) {
+  return (plans ?? []).flatMap((plan) => {
+    const months = Number(plan.months);
+    const priceUsd = Number(plan.priceUsd);
+    const skuId = String(plan.skuId ?? "").trim();
+    if (!Number.isSafeInteger(months) || months < 1 || !Number.isFinite(priceUsd) || priceUsd < 0 || !skuId) return [];
+    return [{
+      provider: "yupay",
+      type: "telegram_premium", providerProductId: `premium_${months}`,
+      providerCategoryId: "", name: plan.name || `Telegram Premium ${months} oy`,
+      providerPriceUsd: priceUsd,
+      metadata: {
+        months, skuId, skuCode: String(plan.skuCode ?? ""),
+        requiredFields: Array.isArray(plan.requiredFields) ? plan.requiredFields : [],
+      },
+      providerUpdatedAt: plan.updatedAt && !Number.isNaN(Date.parse(plan.updatedAt))
+        ? new Date(plan.updatedAt) : new Date(),
+    }];
+  });
+}
+
+// Keep configured retail prices and visibility when switching existing Premium
+// packages from Fragment to Yupay. The stable premium_<months> ID also avoids
+// colliding with the existing unique (type, providerProductId) index.
+export async function syncYupayPremiumPackages(plans) {
+  const catalog = premiumCatalogItems(plans ?? (await getYupayPremiumPlans()).plans);
+  await Promise.all(catalog.map((item) => Package.updateOne(
+    {
+      type: "telegram_premium", providerProductId: item.providerProductId,
+      provider: { $in: ["fragment", "yupay"] },
+    },
+    { $set: {
+      provider: "yupay", providerPriceUsd: item.providerPriceUsd,
+      providerUpdatedAt: item.providerUpdatedAt,
+      "metadata.months": item.metadata.months,
+      "metadata.skuId": item.metadata.skuId,
+      "metadata.skuCode": item.metadata.skuCode,
+      "metadata.requiredFields": item.metadata.requiredFields,
+    } },
+  )));
+  return catalog;
+}
+
 async function providerCatalog() {
   const [pubgResult, premiumResult] = await Promise.allSettled([
-    getPubgCatalog(), getTelegramPremiumPlans(),
+    getPubgCatalog(), getYupayPremiumPlans(),
   ]);
   const pubg = pubgResult.status === "fulfilled" ? pubgResult.value : null;
   const premium = premiumResult.status === "fulfilled" ? premiumResult.value : { plans: [] };
+  const premiumItems = premiumResult.status === "fulfilled"
+    ? await syncYupayPremiumPackages(premium.plans) : [];
   return [
     ...(pubg?.offers.offers ?? []).map((offer) => ({
       provider: "lootbar",
@@ -30,12 +75,7 @@ async function providerCatalog() {
       providerCategoryId: pubg.category.category_id, name: offer.name,
       providerPriceUsd: Number(offer.price_usd), metadata: {},
     })),
-    ...premium.plans.map((plan) => ({
-      provider: "fragment",
-      type: "telegram_premium", providerProductId: `premium_${plan.months}`,
-      providerCategoryId: "", name: `Telegram Premium ${plan.months} oy`,
-      providerPriceUsd: Number(plan.price_usd), metadata: { months: plan.months },
-    })),
+    ...premiumItems,
   ];
 }
 
@@ -94,8 +134,8 @@ export async function deletePackage(req, res) {
 }
 
 export async function getProviderStatus(_req, res) {
-  const [lootbarBalance, fragmentBalance, catalog] = await Promise.all([
-    getProviderBalance(), getFragmentBalance(), providerCatalog(),
+  const [lootbarBalance, yupayProfile, catalog] = await Promise.all([
+    getProviderBalance(), getYupayProfile(), providerCatalog(),
   ]);
   return successResponse(res, {
     connected: true,
@@ -103,10 +143,12 @@ export async function getProviderStatus(_req, res) {
       balanceUsd: Number(lootbarBalance.data?.total_amount ?? 0),
       pubgOffers: catalog.filter((item) => item.provider === "lootbar").length,
     },
-    fragment: {
-      balanceTon: Number(fragmentBalance.result?.balance_ton ?? 0),
-      balanceUsdt: Number(fragmentBalance.result?.balance_usdt ?? 0),
-      telegramPremiumPlans: catalog.filter((item) => item.provider === "fragment").length,
+    yupay: {
+      balanceUsd: Number(yupayProfile.balance_usd ?? 0),
+      merchantId: yupayProfile.merchant_id,
+      status: yupayProfile.status,
+      title: yupayProfile.title,
+      telegramPremiumPlans: catalog.filter((item) => item.provider === "yupay").length,
     },
     checkedAt: new Date().toISOString(),
   });

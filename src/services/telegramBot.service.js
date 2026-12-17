@@ -67,11 +67,36 @@ export async function configureTelegramWebhook() {
     await telegramRequest("setWebhook", {
       url: env.telegramWebhookUrl,
       secret_token: env.telegramWebhookSecret,
-      allowed_updates: ["message"],
+      allowed_updates: ["message", "callback_query"],
     });
   } catch (error) {
     console.error("Telegram webhook configuration failed", error.message);
   }
+}
+
+export async function isChannelMember(chatId, userId) {
+  const member = await telegramRequest("getChatMember", { chat_id: chatId, user_id: userId });
+  return ["creator", "administrator", "member"].includes(member.status)
+    || (member.status === "restricted" && member.is_member === true);
+}
+
+export async function isBotChannelAdmin(chatId) {
+  const bot = await telegramRequest("getMe", {});
+  const member = await telegramRequest("getChatMember", { chat_id: chatId, user_id: bot.id });
+  return ["creator", "administrator"].includes(member.status);
+}
+
+export function answerBotCallback(callbackId, text) {
+  return telegramRequest("answerCallbackQuery", { callback_query_id: callbackId, text, show_alert: false });
+}
+
+export function sendJoinChannelMessage(chatId, channel) {
+  return sendBotMessage(chatId, "🔒 Botga kirish uchun avval kanalimizga a’zo bo‘ling. A’zo bo‘lgach, «Tekshirish» tugmasini bosing.", {
+    reply_markup: { inline_keyboard: [
+      [{ text: "📢 Kanalga a’zo bo‘lish", url: channel.url }],
+      [{ text: "✅ A’zolikni tekshirish", callback_data: "check_required_channel" }],
+    ] },
+  });
 }
 
 export async function sendStartResponse(chatId, enabled) {

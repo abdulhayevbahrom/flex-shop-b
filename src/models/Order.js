@@ -9,7 +9,7 @@ const orderSchema = new mongoose.Schema(
       index: true,
     },
     idempotencyKey: { type: String, required: true, unique: true, index: true },
-    provider: { type: String, enum: ["lootbar", "fragment"], default: "lootbar", required: true },
+    provider: { type: String, enum: ["lootbar", "fragment", "yupay"], default: "lootbar", required: true },
     providerAccount: { type: String, trim: true, default: "" },
     providerOrderId: { type: String, sparse: true, index: true },
     providerReferenceId: { type: String, sparse: true, index: true },
@@ -22,6 +22,7 @@ const orderSchema = new mongoose.Schema(
         "processing",
         "partial",
         "manual_review",
+        "refunding",
         "completed",
         "failed",
         "refunded",
@@ -36,6 +37,9 @@ const orderSchema = new mongoose.Schema(
       title: String,
       quantity: Number,
       months: Number,
+      skuId: String,
+      expectedPriceUsd: String,
+      requiredFields: { type: [mongoose.Schema.Types.Mixed], default: undefined },
     },
     recipient: {
       playerId: String,
@@ -49,6 +53,8 @@ const orderSchema = new mongoose.Schema(
     paidAt: Date,
     topUp: { type: mongoose.Schema.Types.ObjectId, ref: "TopUp" },
     providerPayload: { type: mongoose.Schema.Types.Mixed, default: {} },
+    providerSubmitStartedAt: Date,
+    providerCheckedAt: Date,
     failureReason: { type: String, default: "" },
     refundedAt: Date,
     completedAt: Date,
@@ -59,6 +65,7 @@ const orderSchema = new mongoose.Schema(
 orderSchema.index({ status: 1, completedAt: -1 });
 orderSchema.index({ status: 1, paidAt: 1 });
 orderSchema.index({ provider: 1, status: 1, createdAt: 1 });
+orderSchema.index({ provider: 1, status: 1, providerCheckedAt: 1 });
 orderSchema.index({ createdAt: -1 });
 
 export const Order = mongoose.model("Order", orderSchema);
